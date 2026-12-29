@@ -14,7 +14,8 @@ from backend.edit_engine import EditEngine, synthesize_prompt_with_llm
 from backend.search_engine import SearchEngine
 from backend.storage import StorageManager
 from backend.vision_captioner import analyze_image
-from seed_sample_data import seed_library
+from tempfile import TemporaryDirectory
+from shutil import copytree
 
 ASSETS = BASE_DIR / "assets"
 PAGES = ["Library", "Editor", "History", "Prompt lab"]
@@ -60,12 +61,16 @@ comparison = st.components.v2.component(
 state = st.session_state
 for name, initial in {
     "page": "Library", "query": "", "view": "grid", "order": "Recent",
-    "photo_id": None, "mode": "openai" if OPENAI_API_KEY else "local",
+    "photo_id": None, "mode": "local",
     "openai": "", "gemini": "", "endpoint": OPENAI_API_BASE, "prompts": {},
 }.items():
     state.setdefault(name, initial)
 
-storage = StorageManager()
+if "demo_folder" not in state:
+    folder = TemporaryDirectory(prefix="stillroom-")
+    copytree(BASE_DIR / "data", Path(folder.name) / "data")
+    state.demo_folder = folder
+storage = StorageManager(Path(state.demo_folder.name) / "data/metadata.json")
 photos = storage.get_all_images()
 catalog = {photo["id"]: photo for photo in photos}
 if state.photo_id not in catalog:
@@ -103,13 +108,13 @@ def handle_action():
 
 def image_path(version, thumbnail=False):
     key = "thumbnail_path" if thumbnail else "image_path"
-    path = BASE_DIR / version[key].replace("\\", "/")
+    path = storage.root / version[key].replace("\\", "/")
     if thumbnail and not path.is_file():
         return image_path(version)
     return path
 
 
-@st.cache_data(max_entries=120, show_spinner=False)
+
 def preview(path: Path, modified: int, size: int):
     """Return a browser-sized preview and colors sampled from its pixels."""
     with Image.open(path) as image:
@@ -180,6 +185,7 @@ def download(version):
 
 @st.dialog("Import photo")
 def import_photo():
+    st.caption("Temporary session only. Use a non-sensitive image under 5 MB and 4 megapixels.")
     upload = st.file_uploader("Choose a photo", type=["png", "jpg", "jpeg", "webp"])
     title = st.text_input("Title (optional)", placeholder="Use the filename or automatic title")
     analyze = st.checkbox("Suggest a title, caption and tags", value=True)
@@ -188,6 +194,9 @@ def import_photo():
     if st.button("Add to library", type="primary", disabled=not upload, width="stretch"):
         try:
             with st.spinner("Reading your photo…"), Image.open(upload) as image:
+                if upload.size > 5000000 or image.width * image.height > 4000000 or len(photos) >= 10:
+                    st.error("Demo limit: 10 photos, 5 MB and 4 megapixels per image.")
+                    return
                 image.load()
                 info = analyze_image(
                     image, provider=state.mode, filename=upload.name,
@@ -228,39 +237,11 @@ def options(photo):
 
 @st.dialog("Studio settings")
 def settings():
-    st.caption("Local editing works offline. Cloud processing sends requests to your selected provider.")
-    mode = st.selectbox("Processing engine", list(ENGINES), index=list(ENGINES).index(state.mode),
-                        format_func=ENGINES.get)
-    with st.expander("API keys and endpoint", expanded=mode != "local"):
-        st.caption("Leave a field blank to use its server configuration.")
-        openai = st.text_input("OpenAI or Azure key", value=state.openai, type="password").strip()
-        endpoint = st.text_input("OpenAI or Azure base URL", value=state.endpoint).strip().rstrip("/")
-        gemini = st.text_input("Gemini key", value=state.gemini, type="password").strip()
-    if st.button("Save settings", type="primary", width="stretch"):
-        try:
-            url = urlsplit(endpoint)
-        except ValueError:
-            st.error("Enter a valid endpoint URL.")
-            return
-        if mode == "openai" and not (openai or OPENAI_API_KEY):
-            st.error("Enter an OpenAI or Azure API key.")
-        elif mode == "gemini" and not (gemini or GEMINI_API_KEY):
-            st.error("Enter a Gemini API key.")
-        elif endpoint and endpoint != OPENAI_API_BASE and not openai:
-            st.error("Enter your own key to use a custom endpoint.")
-        elif endpoint and not (url.hostname and (url.scheme == "https" or
-                                  (url.scheme == "http" and url.hostname in {"localhost", "127.0.0.1", "::1"}))):
-            st.error("Use an HTTPS endpoint or a local server.")
-        else:
-            state.update(mode=mode, openai=openai, gemini=gemini, endpoint=endpoint)
-            st.rerun()
-    with st.expander("Reset sample library"):
-        st.warning("Resetting replaces every photo and version in this library with four samples.")
-        confirm = st.checkbox("I understand that the current library will be erased")
-        if st.button("Replace library with samples", disabled=not confirm):
-            seed_library()
-            state.update(page="Library", query="", prompts={})
-            st.rerun()
+    st.info("This demo uses local filters. Each session has a temporary photo library. Download any edits you want to keep.")
+    if st.button("Restore sample library"):
+        del state.demo_folder
+        state.update(page="Library", photo_id=None, query="", prompts={})
+        st.rerun()
 
 
 def title(text):
@@ -289,6 +270,9 @@ def selected_photo():
 
 
 def save_edit(photo, version, preset=None, instruction=None):
+    if len(photo["versions"]) >= 10:
+        st.error("The demo allows ten versions per photo.")
+        return
     engine = EditEngine()
     args = dict(engine_mode=state.mode, **credentials())
     with st.spinner("Making a new version…"), Image.open(image_path(version)) as source:

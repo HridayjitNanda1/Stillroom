@@ -35,6 +35,7 @@ class StorageManager:
 
     def __init__(self, metadata_path: Path = METADATA_FILE):
         self.metadata_path = metadata_path
+        self.root = metadata_path.parent.parent
         self._ensure_initialized()
 
     def _ensure_initialized(self):
@@ -91,9 +92,9 @@ class StorageManager:
 
         # File paths
         orig_filename = f"{image_id}_v0{safe_suffix}"
-        orig_path = ORIGINALS_DIR / orig_filename
+        orig_path = self.root / "data/images/originals" / orig_filename
         thumb_filename = f"{image_id}_v0_thumb.jpg"
-        thumb_path = THUMBNAILS_DIR / thumb_filename
+        thumb_path = self.root / "data/images/thumbnails" / thumb_filename
 
         # Save original
         if safe_suffix in [".jpg", ".jpeg"]:
@@ -109,8 +110,8 @@ class StorageManager:
             "version_id": f"{image_id}_v0",
             "version_number": 0,
             "parent_version_id": None,
-            "image_path": str(orig_path.relative_to(BASE_DIR)),
-            "thumbnail_path": str(thumb_path.relative_to(BASE_DIR)),
+            "image_path": str(orig_path.relative_to(self.root)),
+            "thumbnail_path": str(thumb_path.relative_to(self.root)),
             "timestamp": now,
             "edit_type": "original",
             "prompt": "Original Image",
@@ -194,9 +195,9 @@ class StorageManager:
 
         edited_image = ImageOps.exif_transpose(edited_image)
         new_filename = f"{new_version_id}.jpg"
-        new_path = VERSIONS_DIR / new_filename
+        new_path = self.root / "data/images/versions" / new_filename
         thumb_filename = f"{new_version_id}_thumb.jpg"
-        thumb_path = THUMBNAILS_DIR / thumb_filename
+        thumb_path = self.root / "data/images/thumbnails" / thumb_filename
 
         edited_image.convert("RGB").save(new_path, "JPEG", quality=95)
         create_thumbnail(new_path, thumb_path)
@@ -206,8 +207,8 @@ class StorageManager:
             "version_id": new_version_id,
             "version_number": version_num,
             "parent_version_id": current_ver_id,
-            "image_path": str(new_path.relative_to(BASE_DIR)),
-            "thumbnail_path": str(thumb_path.relative_to(BASE_DIR)),
+            "image_path": str(new_path.relative_to(self.root)),
+            "thumbnail_path": str(thumb_path.relative_to(self.root)),
             "timestamp": now,
             "edit_type": edit_type,
             "prompt": prompt,
@@ -250,7 +251,7 @@ class StorageManager:
             for path_key in ["image_path", "thumbnail_path"]:
                 rel = ver.get(path_key)
                 if rel:
-                    file_path = BASE_DIR / rel
+                    file_path = self.root / rel
                     if file_path.exists():
                         try:
                             file_path.unlink()
@@ -262,7 +263,7 @@ class StorageManager:
 
     def get_version_image_path(self, version_record: Dict[str, Any]) -> Path:
         """Resolve full filesystem Path from relative version path."""
-        return BASE_DIR / version_record["image_path"]
+        return self.root / version_record["image_path"]
 
     def get_active_version(self, image_record: Dict[str, Any]) -> Dict[str, Any]:
         """Get the version record corresponding to current_version_id."""
